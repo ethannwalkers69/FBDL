@@ -35,7 +35,8 @@ input::placeholder{color:#55638a}
 button:focus-visible,a:focus-visible{outline:3px solid var(--c);outline-offset:3px}
 .msg{margin:12px 2px 0;color:var(--err);font-size:14px}
 .msg:empty{display:none}
-#result{display:none;margin-top:24px;background:var(--panel);border:1px solid var(--line);border-radius:20px;overflow:hidden}
+#result{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;margin-top:24px;background:var(--panel);border:1px solid var(--line);border-radius:20px;overflow:hidden}
+#result.on{position:static;width:auto;height:auto;overflow:hidden}
 #result video{width:100%;max-height:68vh;background:#000;display:block}
 .dl{padding:14px;display:grid;gap:10px}
 .dl a{display:flex;justify-content:space-between;align-items:center;text-decoration:none;color:var(--ink);background:#080c18;border:1px solid var(--line);border-radius:14px;padding:14px 16px;font:600 16px Inter,sans-serif;transition:border-color .15s}
@@ -95,7 +96,7 @@ footer strong{color:var(--g);font-weight:600}
 const T = {
   en:{h1a:"Save any Facebook video,",h1b:"free.",sub:"Paste the link and download in seconds. No app, no sign up, no payment.",ph:"Paste your Facebook video link",paste:"Paste",go:"Download",wait:"Please wait...",again:"Download another video",
     s1:"On Facebook, tap Share, then Copy link.",s2:"Paste the link in the box above.",s3:"Tap Download and pick your quality.",rights:"All rights reserved.",dev:"Developed by",note:"For personal use only. Respect the creator of the video.",
-    bad:"That doesn't look like a Facebook link. Use Share, then Copy link.",clip:"Can't access the clipboard. Please paste it manually.",fail:"Couldn't get the video. Make sure it's public and the link is correct, then try again.",hd:"HD quality",sd:"SD quality",audio:"Audio",video:"Video"}
+    bad:"That doesn't look like a Facebook link. Use Share, then Copy link.",clip:"Can't access the clipboard. Please paste it manually.",fail:"Couldn't get the video. Make sure it's public and the link is correct, then try again.",hd:"HD quality",sd:"SD quality",audio:"Audio",video:"Video",dlbtn:"Download video"}
 };
 const $ = id => document.getElementById(id);
 const urlEl=$("url"), go=$("go"), msg=$("msg"), result=$("result"), links=$("links"), player=$("player");
@@ -109,64 +110,40 @@ $("paste").onclick = async () => {
   try { urlEl.value = (await navigator.clipboard.readText()).trim(); urlEl.focus(); }
   catch { msg.textContent = t("clip"); }
 };
-$("again").onclick = () => { player.pause(); result.style.display = "none"; urlEl.value = ""; urlEl.focus(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+$("again").onclick = () => { player.pause(); player.removeAttribute("src"); player.load(); result.classList.remove("on"); urlEl.value = ""; urlEl.focus(); window.scrollTo({ top: 0, behavior: "smooth" }); };
 urlEl.addEventListener("keydown", e => { if (e.key === "Enter") run(); });
 go.onclick = run;
 
-function collect(node, key, out) {
-  if (typeof node === "string") { if (/^https?:\/\//i.test(node)) out.push({ key: (key || "").toLowerCase(), url: node }); }
-  else if (Array.isArray(node)) node.forEach(n => collect(n, key, out));
-  else if (node && typeof node === "object") Object.entries(node).forEach(([k, v]) => collect(v, k, out));
-}
-const label = (k, i) => /hd|high/.test(k) ? t("hd") : /sd|low/.test(k) ? t("sd") : /audio|mp3/.test(k) ? t("audio") : t("video") + (i ? " " + (i + 1) : "");
+const SRC = link => "/api/video?url=" + encodeURIComponent(link);
 
-async function run() {
+function resetBusy() { go.disabled = false; go.textContent = t("go"); }
+
+function run() {
   const link = urlEl.value.trim();
-  msg.textContent = ""; result.style.display = "none";
+  msg.textContent = ""; result.classList.remove("on"); links.innerHTML = "";
   if (!/^https?:\/\/([\w-]+\.)*(facebook\.com|fb\.watch|fb\.com)\//i.test(link)) { msg.textContent = t("bad"); return; }
   go.disabled = true; go.innerHTML = '<span class="spin"></span>' + t("wait");
-  let debug = "";
-  try {
-    const res = await fetch("/api/fbdl?url=" + encodeURIComponent(link));
-    const data = await res.json().catch(() => null);
-    debug = "HTTP " + res.status + " " + JSON.stringify(data).slice(0, 300);
-    console.log("API response:", data);
-    if (!res.ok || !data) throw new Error("bad response");
-    let items = [];
-    collect(data.raw !== undefined ? data.raw : data, "", items);
-    const seen = new Set();
-    items = items.filter(i => !seen.has(i.url) && seen.add(i.url));
-    const notImg = i => !/\.(jpe?g|png|webp|gif)(\?|$)/i.test(i.url) && !/thumb|cover|image|poster|avatar/.test(i.key);
-    const vids = items.filter(notImg);
-    const good = vids.filter(i => /hd|sd|video|play|download|mp4|src|url|link/.test(i.key) || /\.mp4|video|fbcdn/.test(i.url));
-    items = good.length ? good : vids;
-    if (!items.length) throw new Error("no video");
-    show(items);
-  } catch (e) {
-    msg.textContent = t("fail");
-    const d = document.createElement("div");
-    d.style.cssText = "margin-top:8px;font:12px monospace;color:#8a98bd;word-break:break-all";
-    d.textContent = "Debug: " + (debug || e.message);
-    msg.appendChild(d);
-    console.error(e);
-  } finally { go.disabled = false; go.textContent = t("go"); }
-}
 
-function show(items) {
-  items.sort((a, b) => (/hd/.test(b.key) ? 1 : 0) - (/hd/.test(a.key) ? 1 : 0));
-  player.src = items[0].url;
-  links.innerHTML = "";
-  items.slice(0, 4).forEach((it, i) => {
+  const timeout = setTimeout(() => fail("timeout"), 60000);
+  const done = () => { clearTimeout(timeout); player.onloadedmetadata = player.onerror = null; resetBusy(); };
+  const fail = why => { done(); player.removeAttribute("src"); player.load(); msg.textContent = t("fail"); console.error("video load failed:", why); };
+
+  player.onloadedmetadata = () => {
+    done();
     const a = document.createElement("a");
-    a.className = /hd/.test(it.key) || i === 0 ? "hd" : "";
-    a.href = "/api/download?u=" + encodeURIComponent(it.url) + "&name=kuhafb-" + Date.now() + "-" + (i + 1);
-    const s1 = document.createElement("span"); s1.textContent = "⬇ " + label(it.key, i);
+    a.className = "hd";
+    a.href = SRC(link) + "&dl=1&name=kuhafb-" + Date.now();
+    const s1 = document.createElement("span"); s1.textContent = "\u2B07 " + t("dlbtn");
     const s2 = document.createElement("small"); s2.textContent = "MP4";
     a.append(s1, s2); links.appendChild(a);
-  });
-  result.style.display = "block";
-  result.scrollIntoView({ behavior: "smooth", block: "start" });
+    result.classList.add("on");
+    result.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  player.onerror = () => fail("player error");
+  player.src = SRC(link);
+  player.load();
 }
+
 </script>
 </body>
 </html>
