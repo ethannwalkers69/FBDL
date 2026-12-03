@@ -96,7 +96,7 @@ footer strong{color:var(--g);font-weight:600}
 const T = {
   en:{h1a:"Save any Facebook video,",h1b:"free.",sub:"Paste the link and download in seconds. No app, no sign up, no payment.",ph:"Paste your Facebook video link",paste:"Paste",go:"Download",wait:"Please wait...",again:"Download another video",
     s1:"On Facebook, tap Share, then Copy link.",s2:"Paste the link in the box above.",s3:"Tap Download and pick your quality.",rights:"All rights reserved.",dev:"Developed by",note:"For personal use only. Respect the creator of the video.",
-    bad:"That doesn't look like a Facebook link. Use Share, then Copy link.",clip:"Can't access the clipboard. Please paste it manually.",fail:"Couldn't get the video. Make sure it's public and the link is correct, then try again.",hd:"HD quality",sd:"SD quality",audio:"Audio",video:"Video",dlbtn:"Download video"}
+    bad:"That doesn't look like a Facebook link. Use Share, then Copy link.",clip:"Your browser blocked the paste button. Long-press the box above and tap Paste.",fail:"Couldn't get the video. Make sure it's public and the link is correct, then try again.",hd:"HD quality",sd:"SD quality",audio:"Audio",video:"Video",dlbtn:"Download video",dlagain:"Download again"}
 };
 const $ = id => document.getElementById(id);
 const urlEl=$("url"), go=$("go"), msg=$("msg"), result=$("result"), links=$("links"), player=$("player");
@@ -107,9 +107,19 @@ document.querySelectorAll("[data-i]").forEach(e => e.textContent = t(e.dataset.i
 document.querySelectorAll("[data-p]").forEach(e => e.placeholder = t(e.dataset.p));
 
 $("paste").onclick = async () => {
-  try { urlEl.value = (await navigator.clipboard.readText()).trim(); urlEl.focus(); }
-  catch { msg.textContent = t("clip"); }
+  msg.textContent = "";
+  try {
+    const txt = (await navigator.clipboard.readText()).trim();
+    if (!txt) throw new Error("empty");
+    urlEl.value = txt; urlEl.focus();
+  } catch {
+    // Browser blocked clipboard access: open the native paste menu instead
+    urlEl.focus(); urlEl.select();
+    msg.style.color = "var(--mute)";
+    msg.textContent = t("clip");
+  }
 };
+urlEl.addEventListener("input", () => { msg.style.color = ""; });
 $("again").onclick = () => { player.pause(); player.removeAttribute("src"); player.load(); result.classList.remove("on"); urlEl.value = ""; urlEl.focus(); window.scrollTo({ top: 0, behavior: "smooth" }); };
 urlEl.addEventListener("keydown", e => { if (e.key === "Enter") run(); });
 go.onclick = run;
@@ -133,11 +143,13 @@ function run() {
     const a = document.createElement("a");
     a.className = "hd";
     a.href = SRC(link) + "&dl=1&name=kuhafb-" + Date.now();
-    const s1 = document.createElement("span"); s1.textContent = "\u2B07 " + t("dlbtn");
+    const s1 = document.createElement("span"); s1.textContent = "\u2B07 " + t("dlagain");
     const s2 = document.createElement("small"); s2.textContent = "MP4";
     a.append(s1, s2); links.appendChild(a);
     result.classList.add("on");
     result.scrollIntoView({ behavior: "smooth", block: "start" });
+    player.pause(); // stop the preview stream so the download gets full speed
+    a.click();      // start the download automatically
   };
   player.onerror = () => fail("player error");
   player.src = SRC(link);
